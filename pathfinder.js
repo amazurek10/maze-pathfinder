@@ -285,10 +285,12 @@ function fillSearchStats(root, s, algoValue) {
   set('path', s?.path ? `${s.path.length + 1} steps${algo.shortest ? ' (shortest)' : ''}` : none);
   // Time only shows in compare mode: it counts while running and stops when this run finishes
   root.querySelector('[data-k="time-wrap"]').hidden = !compare;
-  set('time', s ? formatTime(s.finishedAt ?? runTime) : none);
+  // Once finished, the real computing time joins the animation time
+  set('time', s ? formatTime(s.finishedAt ?? runTime) + (s.cpu != null ? ` (${formatCpu(s.cpu)} CPU)` : '') : none);
 }
 
 const formatTime = ms => (ms / 1000).toFixed(1) + ' s';
+const formatCpu = ms => (ms < 1 ? ms.toFixed(2) : ms < 10 ? ms.toFixed(1) : Math.round(ms)) + ' ms';
 
 function showPoints() {
   const text = p => p ? `(${p.col}, ${p.row})` : 'not set';
@@ -310,7 +312,7 @@ function showPoints() {
   let note = notice;
   if (!note && compare && searches.length && allDone()) {
     // Both runs take one step per tick, so fewer iterations means it finished first
-    note = searches.map(r => `${algoName(r.algo)} ${r.path ? 'reached the end' : 'gave up'} after ${r.iterations} iterations (${formatTime(r.finishedAt ?? runTime)})`).join(', ') + '.';
+    note = searches.map(r => `${algoName(r.algo)} ${r.path ? 'reached the end' : 'gave up'} after ${r.iterations} iterations (${formatTime(r.finishedAt ?? runTime)}${r.cpu != null ? `, ${formatCpu(r.cpu)} of computing` : ''})`).join(', ') + '.';
   }
   if (!note && !compare && s?.path && !algo.shortest) note = 'This algorithm finds a path, not always the shortest one.';
   if (!note && !compare && s?.done && !s.path) note = 'No path inside the dashed area.';
@@ -320,9 +322,35 @@ function showPoints() {
   redraw();
 }
 
+// ---------- Undo / redo ----------
+// Every change to the maze first saves a snapshot of the walls and points. Ctrl+Z steps back, Ctrl+Y forward.
+const undoStack = [], redoStack = [];
+const snapshot = () => ({ walls: [...walls], start: points.start, end: points.end });
+
+function saveUndo() {
+  undoStack.push(snapshot());
+  if (undoStack.length > 200) undoStack.shift(); // keep memory bounded
+  redoStack.length = 0; // a new change makes the old "future" unreachable
+}
+
+function restore(snap) {
+  walls.clear();
+  for (const key of snap.walls) walls.add(key);
+  points.start = snap.start;
+  points.end = snap.end;
+  resetSearch();
+  showPoints();
+}
+
+function undo() { if (undoStack.length) { redoStack.push(snapshot()); restore(undoStack.pop()); } }
+function redo() { if (redoStack.length) { undoStack.push(snapshot()); restore(redoStack.pop()); } }
+
+const markerAt = cell => ['start', 'end'].find(name => sameCell(points[name], cell));
+
 // Clicking a marked square removes it. Otherwise the current point moves there.
 // Either way the tool switches off afterwards, so the next drag pans.
 function placePoint(cell) {
+  saveUndo();
   const existing = ['start', 'end'].find(name => sameCell(points[name], cell));
   if (existing) {
     points[existing] = null;
@@ -365,7 +393,9 @@ function drawTo(cell) {
 }
 
 // Starting on a wall erases; starting on an empty square draws.
+// The whole stroke is one undo step.
 function startStroke(id, cell) {
+  saveUndo();
   stroke = { id, last: cell, on: !isWall(cell.col, cell.row), changed: [] };
   setWall(cell, stroke.on);
   showPoints();
@@ -375,14 +405,19 @@ function startStroke(id, cell) {
 function cancelStroke() {
   if (!stroke) return;
   for (const key of stroke.changed) stroke.on ? walls.delete(key) : walls.add(key);
+  undoStack.pop(); // the stroke was taken back, so drop its undo step too
   stroke = null;
   resetSearch();
   showPoints();
 }
 
 document.getElementById('set-wall').onclick = toggleMode('wall');
-document.getElementById('clear-walls').onclick = () => { walls.clear(); resetSearch(); showPoints(); };
+document.getElementById('clear-walls').onclick = () => {
+  if (walls.size) saveUndo();
+  walls.clear(); resetSearch(); showPoints();
+};
 document.getElementById('clear').onclick = () => {
+  if (walls.size || points.start || points.end) saveUndo();
   walls.clear();
   resetSearch();
   points.start = points.end = null;
@@ -391,30 +426,50 @@ document.getElementById('clear').onclick = () => {
 };
 
 // Drag with one pointer, pinch with two. A press that barely moves is a click.
+// Pressing on the S or E marker drags that marker instead, whatever tool is on.
 let press = null;
+let markerDrag = null; // { id, name, pane, moved } while an S or E marker is being dragged
 const pointers = new Map();
 canvas.addEventListener('pointerdown', e => {
   if (e.button > 2) return;
   const first = pointers.size === 0;
   const left = e.button === 0;
+  const p = local(e);
   press = null;
   canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, local(e));
-  if (!first) cancelStroke();
+  pointers.set(e.pointerId, p);
+  if (!first) { cancelStroke(); markerDrag = null; }
+  else if (left && markerAt(cellAt(p))) {
+    markerDrag = { id: e.pointerId, name: markerAt(cellAt(p)), pane: paneAt(p.x), moved: false };
+  }
   else if (left && mode === 'wall') {
-    const p = local(e);
     startStroke(e.pointerId, cellAt(p));
     stroke.pane = paneAt(p.x); // the whole line is measured from this half
     return;
   }
-  else if (left && mode) press = { ...local(e), id: e.pointerId }; // with no tool, left-drag just pans
+  else if (left && mode) press = { ...p, id: e.pointerId }; // with no tool, left-drag just pans
   canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', e => {
   const now = local(e);
-  if (e.pointerType === 'mouse') { hover = cellAt(now); redraw(); }
+  if (e.pointerType === 'mouse') {
+    hover = cellAt(now);
+    canvas.classList.toggle('on-marker', !!markerAt(hover)); // a "move" cursor over S and E
+    redraw();
+  }
   const prev = pointers.get(e.pointerId);
   if (!prev) return;
+  if (markerDrag?.id === e.pointerId) {
+    pointers.set(e.pointerId, now);
+    const { name } = markerDrag;
+    const cell = cellAt(now, markerDrag.pane);
+    // Markers can't land on a wall or on each other; they wait at the last open square
+    if (sameCell(points[name], cell) || markerAt(cell) || isWall(cell.col, cell.row)) return;
+    if (!markerDrag.moved) { saveUndo(); markerDrag.moved = true; } // the whole drag is one undo step
+    points[name] = cell;
+    resetSearch();
+    return showPoints();
+  }
   if (stroke?.id === e.pointerId) {
     pointers.set(e.pointerId, now);
     return drawTo(cellAt(now, stroke.pane));
@@ -431,10 +486,18 @@ canvas.addEventListener('pointermove', e => {
 });
 const release = e => {
   pointers.delete(e.pointerId);
-  if (stroke?.id === e.pointerId) stroke = null;
+  if (stroke?.id === e.pointerId) {
+    if (!stroke.changed.length) undoStack.pop(); // nothing changed, so no undo step
+    stroke = null;
+  }
+  if (markerDrag?.id === e.pointerId) markerDrag = null;
   if (!pointers.size) canvas.classList.remove('dragging');
 };
 canvas.addEventListener('pointerup', e => {
+  // Clicking (not dragging) a marker with Start or End on removes it, as before
+  if (markerDrag?.id === e.pointerId && !markerDrag.moved && (mode === 'start' || mode === 'end')) {
+    placePoint(cellAt(local(e), markerDrag.pane));
+  }
   if (press && press.id === e.pointerId) placePoint(cellAt(local(e)));
   press = null;
   release(e);
@@ -450,17 +513,37 @@ document.getElementById('in').onclick = () => zoomAt(1.25);
 document.getElementById('out').onclick = () => zoomAt(0.8);
 label.onclick = reset;
 
+// Keyboard shortcuts:
+//   S / E / W   Start, End, Wall tool        Space   Run / Pause        N   one Step
+//   C           Compare                      Esc     tool off           Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z)  undo / redo
+//   + / - / 0   zoom in, out, reset          arrows  move the grid      Enter  place at the center (with a tool on)
 addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts alone
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName); // don't steal keys from the menus and slider
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
+    if (key === 'z' && !e.shiftKey) undo();
+    else if (key === 'y' || (key === 'z' && e.shiftKey)) redo();
+    else return; // leave other browser shortcuts alone
+    return e.preventDefault();
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const moves = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] };
+  const once = !typing && !e.repeat; // toggles shouldn't flicker when a key is held down
   if (e.key === '+' || e.key === '=') zoomAt(1.25);
   else if (e.key === '-') zoomAt(0.8);
   else if (e.key === '0') reset();
   else if (e.key === 'Escape' && mode) setMode(null);
+  else if (key === 's' && once) toggleMode('start')();
+  else if (key === 'e' && once) toggleMode('end')();
+  else if (key === 'w' && once) toggleMode('wall')();
+  else if (key === 'c' && once) compareButton.click();
+  else if (key === 'n' && !typing) document.getElementById('step').click(); // hold N to keep stepping
+  // Space on a focused button already presses that button, so only take it elsewhere
+  else if (e.key === ' ' && once && e.target.tagName !== 'BUTTON') runButton.click();
   else if (e.key === 'Enter' && document.activeElement === canvas && mode) {
     const cell = cellAt({ x: paneWidth() / 2, y: height / 2 });
     if (mode !== 'wall') placePoint(cell);
-    else { setWall(cell, !isWall(cell.col, cell.row)); showPoints(); }
+    else if (!markerAt(cell)) { saveUndo(); setWall(cell, !isWall(cell.col, cell.row)); showPoints(); }
   }
   else if (moves[e.key] && document.activeElement === canvas) pan(...moves[e.key]);
   else return;
@@ -699,27 +782,45 @@ const algorithmB = document.getElementById('algorithm-b');
 // The algorithm for each half: just the main one, or both in compare mode
 const chosenAlgorithms = () => compare ? [algorithmInput.value, algorithmB.value] : [algorithmInput.value];
 
+// A fresh run of one algorithm on the current maze
+function makeSearch(algo) {
+  const startKey = cellKey(points.start.col, points.start.row);
+  const s = {
+    algo,
+    startKey,
+    end: points.end,
+    endKey: cellKey(points.end.col, points.end.row),
+    bounds: searchBounds(),
+    dist: new Map([[startKey, 0]]),
+    prev: new Map(),
+    settled: new Set(),
+    current: null, path: null, done: false,
+    iterations: 0,     // steps taken, to see which run finishes first
+    finishedAt: null,  // running time (ms) when this run finished, for the compare timer
+    cpu: null,         // real computing time (ms) for the whole search, measured when it finishes
+  };
+  ALGORITHMS[algo].init(s);
+  return s;
+}
+
 // One fresh run per half, all on the same maze
 function startSearch() {
   runTime = 0; // the compare timer starts over with each new run
-  searches = chosenAlgorithms().map(algo => {
-    const startKey = cellKey(points.start.col, points.start.row);
-    const s = {
-      algo,
-      startKey,
-      end: points.end,
-      endKey: cellKey(points.end.col, points.end.row),
-      bounds: searchBounds(),
-      dist: new Map([[startKey, 0]]),
-      prev: new Map(),
-      settled: new Set(),
-      current: null, path: null, done: false,
-      iterations: 0,     // steps taken, to see which run finishes first
-      finishedAt: null,  // running time (ms) when this run finished, for the compare timer
-    };
-    ALGORITHMS[algo].init(s);
-    return s;
-  });
+  searches = chosenAlgorithms().map(algo => makeSearch(algo));
+}
+
+// How long the computer really needs for the whole search, without the animation.
+// One search is often far quicker than the browser's clock can measure, so repeat it for ~30 ms and average.
+function benchmark(algo) {
+  const t0 = performance.now();
+  let runs = 0, t = t0;
+  do {
+    const s = makeSearch(algo);
+    while (!s.done) ALGORITHMS[algo].step(s);
+    runs++;
+    t = performance.now();
+  } while (t - t0 < 30 && runs < 1000);
+  return (t - t0) / runs;
 }
 
 const allDone = () => searches.every(s => s.done);
@@ -730,7 +831,9 @@ function stepSearch() {
     if (s.done) continue;
     ALGORITHMS[s.algo].step(s);
     s.iterations++;
-    if (s.done) s.finishedAt = runTime; // stop this run's timer
+    if (!s.done) continue;
+    s.finishedAt = runTime; // stop this run's timer
+    if (compare) s.cpu = benchmark(s.algo);
   }
 }
 
@@ -794,6 +897,7 @@ runButton.onclick = () => {
 document.getElementById('step').onclick = () => {
   running = false;
   if (!ensureSearch()) return;
+  setMode(null); // like Run: drop the tool so dragging pans
   stepSearch();
   updateControls();
   showPoints();

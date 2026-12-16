@@ -50,6 +50,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; }
 main { flex: 1; min-height: 0; position: relative; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
 canvas.drawing { cursor: crosshair; }
+canvas.on-marker { cursor: move; } /* S and E can be dragged */
 canvas.dragging { cursor: grabbing; }
 .zoom {
   position: absolute; right: max(16px, env(safe-area-inset-right, 0px)); bottom: 16px;
@@ -126,9 +127,9 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--focus); ou
   <h1>Pathfinding Visualizer</h1>
   <div id="options">
     <div class="group">
-      <button id="set-start" type="button" aria-pressed="false" title="Then click a square to place the start"><i style="background: var(--start)"></i>Start</button>
-      <button id="set-end" type="button" aria-pressed="false" title="Then click a square to place the end"><i style="background: var(--end)"></i>End</button>
-      <button id="set-wall" type="button" aria-pressed="false" title="Drag to draw. Start on a wall to erase. Click again (or press Esc) to go back to moving the grid."><i style="background: var(--wall)"></i>Wall</button>
+      <button id="set-start" type="button" aria-pressed="false" title="Then click a square to place the start (S). You can also drag the S marker."><i style="background: var(--start)"></i>Start</button>
+      <button id="set-end" type="button" aria-pressed="false" title="Then click a square to place the end (E). You can also drag the E marker."><i style="background: var(--end)"></i>End</button>
+      <button id="set-wall" type="button" aria-pressed="false" title="Drag to draw (W). Start on a wall to erase. Click again (or press Esc) to go back to moving the grid. Ctrl+Z undoes."><i style="background: var(--wall)"></i>Wall</button>
     </div>
     <div class="group">
       <button id="clear-walls" type="button">Clear walls</button>
@@ -142,8 +143,8 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--focus); ou
         <option value="dfs">Depth-first (DFS)</option>
         <option value="bellmanFord">Bellman-Ford</option>
       </select>
-      <button id="run" type="button">Run</button>
-      <button id="step" type="button" title="Do one step of the algorithm">Step</button>
+      <button id="run" type="button" title="Run or pause (Space)">Run</button>
+      <button id="step" type="button" title="Do one step of the algorithm (N)">Step</button>
       <button id="clear-path" type="button" disabled>Clear path</button>
     </div>
     <label class="speed">Speed
@@ -159,7 +160,7 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--focus); ou
     </div>
     <!-- Only the button lives up here, so turning Compare on never changes the bar's layout.
          The second algorithm is picked in the right half's info box. -->
-    <button id="compare" type="button" aria-pressed="false" title="Split the grid and race two algorithms on the same maze">Compare</button>
+    <button id="compare" type="button" aria-pressed="false" title="Split the grid and race two algorithms on the same maze (C)">Compare</button>
   </div>
   <div id="stats" aria-live="polite">
     <span class="stat">Start <output id="s-start" class="point">–</output></span>
@@ -180,7 +181,7 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--focus); ou
   </div>
 </header>
 <main>
-  <canvas id="grid" tabindex="0" aria-label="Grid paper. Choose Start, End or Wall, then click a square or press Enter to place it; Escape turns the tool off. Drag or use arrow keys to move, plus and minus to zoom, 0 to reset."></canvas>
+  <canvas id="grid" tabindex="0" aria-label="Grid paper. Choose Start, End or Wall (S, E, W), then click a square or press Enter to place it; Escape turns the tool off. Drag the S and E markers to move them. Ctrl+Z undoes, Ctrl+Y redoes. Space runs or pauses, N steps, C compares. Drag or use arrow keys to move, plus and minus to zoom, 0 to reset."></canvas>
   <div class="pane-info" id="pane-0" hidden><strong class="pane-name"></strong></div>
   <div class="pane-info" id="pane-1" hidden>
     <span class="pick">

@@ -12,7 +12,8 @@ Every square the search reaches is labelled with the number the algorithm is wor
 - **Step-by-step playback**: run at speeds from 1 to 1,500 squares per second, pause and resume, or advance one step at a time
 - **Numbers on every square**: each square shows its distance from the start. A* shows its score *f*, with *g* (distance so far) and *h* (estimated distance left) in the corners when zoomed in
 - **Live stats**: the square being checked, squares visited, frontier size and path length update as the search runs
-- **Compare mode**: two algorithms race side by side on the same maze, each with its own stats and a timer
+- **Compare mode**: two algorithms race side by side on the same maze, each with its own stats, a timer and its real computing time
+- **Easy editing**: drag the start and end markers, undo and redo any change, and use keyboard shortcuts for every tool
 - **Endless grid**: pan and zoom freely with a mouse, trackpad, touch screen or keyboard
 - **Light and dark themes**: follows your system setting
 
@@ -37,11 +38,17 @@ Every square the search reaches is labelled with the number the algorithm is wor
 
 | Action | Mouse / trackpad | Keyboard |
 | --- | --- | --- |
+| Start, End or Wall tool | Click the button | `S`, `E`, `W` |
+| Turn off the current tool | Click the tool again | `Esc` |
+| Move the start or end | Drag the **S** or **E** marker | |
+| Undo / redo | | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
+| Run or pause | **Run** | `Space` |
+| One step | **Step** | `N` (hold to keep stepping) |
+| Compare mode | **Compare** | `C` |
 | Move the grid | Drag (right-drag also works while drawing walls) | Arrow keys |
 | Zoom | Scroll wheel or pinch | `+` and `-` |
 | Reset the view | Click the zoom percentage | `0` |
 | Place at the center of the view | | `Enter` |
-| Turn off the current tool | Click the tool again | `Esc` |
 
 The numbers on squares appear once you're zoomed in to about 85% or more.
 
