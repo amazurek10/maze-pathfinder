@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pathfinding visualizer</title>
+<style>
+/* Layout: fixed-height top bar, grid paper fills the rest, zoom controls float bottom-right */
+:root {
+  --paper: #fbfcf8; --minor: #cfe3dd; --major: #94c2b8;
+  --bar: #173f3a; --bar-fg: #eef6f3; --bar-muted: #9fc2ba;
+  --panel: #ffffff; --ink: #173f3a; --edge: #b9d3cd; --focus: #e0662b;
+  --start: #1f8a4c; --end: #d2452f; --wall: #4b3f8f;
+  --visited: #cfe3f6; --frontier: #7db5e6; --current: #f0a020; --path: #f5cd3c; --next: #c2185b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --wall: #a595e6;
+    --visited: #1b3247; --frontier: #2d6593; --current: #f0a020; --path: #d9b63a; --next: #ff6fae;
+    --paper: #101a19; --minor: #1d302d; --major: #2f4f4a;
+    --bar: #0a1211; --bar-fg: #e3efec; --bar-muted: #7fa39b;
+    --panel: #172523; --ink: #e3efec; --edge: #2f4f4a; --focus: #f08a55;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --wall: #a595e6;
+  --visited: #1b3247; --frontier: #2d6593; --current: #f0a020; --path: #d9b63a; --next: #ff6fae;
+  --paper: #101a19; --minor: #1d302d; --major: #2f4f4a;
+  --bar: #0a1211; --bar-fg: #e3efec; --bar-muted: #7fa39b;
+  --panel: #172523; --ink: #e3efec; --edge: #2f4f4a; --focus: #f08a55;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body {
+  margin: 0; overflow: hidden; display: flex; flex-direction: column;
+  background: var(--paper); color: var(--ink);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  flex: none; min-height: 64px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px;
+  padding-block: 8px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: var(--bar); color: var(--bar-fg);
+}
+h1 { margin: 0; font-size: 17px; font-weight: 650; }
+/* Controls for placing points and running the algorithms go inside #options */
+#options { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; color: var(--bar-muted); }
+main { flex: 1; min-height: 0; position: relative; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+canvas.drawing { cursor: crosshair; }
+canvas.dragging { cursor: grabbing; }
+.zoom {
+  position: absolute; right: max(16px, env(safe-area-inset-right, 0px)); bottom: 16px;
+  display: flex; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden;
+}
+.zoom button {
+  font: inherit; color: inherit; background: none; border: 0; min-width: 40px; height: 40px; padding: 0 12px; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.zoom button + button { border-left: 1px solid var(--edge); }
+.zoom button:hover { background: var(--minor); }
+button:focus-visible, canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.group { display: flex; flex-wrap: wrap; gap: 4px; }
+#options button {
+  display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; cursor: pointer;
+  font: inherit; color: var(--bar-fg); background: none; border: 1px solid var(--bar-muted); border-radius: 6px;
+}
+#options button[aria-pressed="true"] { background: var(--bar-fg); color: var(--bar); border-color: var(--bar-fg); }
+#options button:focus-visible { outline-offset: 2px; }
+#options i { width: 12px; height: 12px; border-radius: 2px; }
+#options button:disabled { opacity: 0.45; cursor: default; }
+#options select {
+  min-height: 36px; padding: 0 10px; cursor: pointer;
+  font: inherit; color: var(--bar-fg); background: var(--bar); border: 1px solid var(--bar-muted); border-radius: 6px;
+}
+#options select:focus-visible, #options input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.speed { display: flex; align-items: center; gap: 8px; }
+.speed input { width: 110px; accent-color: var(--bar-fg); }
+.speed output { min-width: 5.5em; font-variant-numeric: tabular-nums; color: var(--bar-fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.legend span { display: flex; align-items: center; gap: 6px; }
+/* Live info row under the buttons. Values get fixed widths so the row doesn't shift as numbers change. */
+#stats {
+  flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; box-sizing: border-box;
+  padding-top: 8px; border-top: 1px solid rgb(255 255 255 / 0.12);
+  font-size: 13px; color: var(--bar-muted);
+}
+.stat { display: flex; align-items: baseline; gap: 6px; }
+[hidden] { display: none !important; }
+.search-stats { display: contents; }
+/* Compare: the button sits at the far right of the top bar */
+#compare { margin-left: auto; }
+/* Each half of the grid gets its own info box in compare mode */
+.pane-info {
+  position: absolute; top: 12px; max-width: calc(50% - 40px); box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 8px 12px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
+  font-size: 12px; pointer-events: none; box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+#pane-0 { left: 12px; }
+#pane-1 { left: calc(50% + 12px); }
+.pane-info .pane-name { flex-basis: 100%; font-size: 13px; }
+/* The right half picks its algorithm from a menu in its own box */
+.pane-info select {
+  flex-basis: auto; justify-self: start; pointer-events: auto; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 700; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 6px; padding: 2px 6px;
+}
+.pane-info select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pane-info .pick { flex-basis: 100%; display: flex; }
+.pane-info .stat { opacity: 0.85; }
+.pane-info .stat output { color: var(--ink); }
+.stat output { color: var(--bar-fg); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 3ch; }
+.stat .point { min-width: 8ch; }
+.stat .wide { min-width: 13ch; }
+/* Hints, algorithm descriptions and race results get their own line under the live data.
+   The line is always there (one line tall when empty) and long text wraps instead of being cut off. */
+#note { flex: 1 0 100%; min-height: 1.4em; color: var(--bar-fg); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Pathfinding Visualizer</h1>
+  <div id="options">
+    <div class="group">
+      <button id="set-start" type="button" aria-pressed="false" title="Then click a square to place the start"><i style="background: var(--start)"></i>Start</button>
+      <button id="set-end" type="button" aria-pressed="false" title="Then click a square to place the end"><i style="background: var(--end)"></i>End</button>
+      <button id="set-wall" type="button" aria-pressed="false" title="Drag to draw. Start on a wall to erase. Click again (or press Esc) to go back to moving the grid."><i style="background: var(--wall)"></i>Wall</button>
+    </div>
+    <div class="group">
+      <button id="clear-walls" type="button">Clear walls</button>
+      <button id="clear" type="button">Clear all</button>
+    </div>
+    <div class="group" role="group" aria-label="Pathfinding">
+      <select id="algorithm" aria-label="Algorithm">
+        <option value="dijkstra">Dijkstra</option>
+        <option value="astar">A*</option>
+        <option value="bfs">Breadth-first (BFS)</option>
+        <option value="dfs">Depth-first (DFS)</option>
+        <option value="bellmanFord">Bellman-Ford</option>
+      </select>
+      <button id="run" type="button">Run</button>
+      <button id="step" type="button" title="Do one step of the algorithm">Step</button>
+      <button id="clear-path" type="button" disabled>Clear path</button>
+    </div>
+    <label class="speed">Speed
+      <input id="speed" type="range" min="1" max="10" value="5">
+      <output id="speed-out" for="speed"></output>
+    </label>
+    <div class="legend" aria-hidden="true">
+      <span><i style="background: var(--frontier)"></i>Frontier</span>
+      <span><i style="background: var(--visited)"></i>Visited</span>
+      <span><i style="background: var(--current)"></i>Current</span>
+      <span><i style="box-sizing: border-box; border: 2px solid var(--next)"></i>Next</span>
+      <span><i style="background: var(--path)"></i>Path</span>
+    </div>
+    <!-- Only the button lives up here, so turning Compare on never changes the bar's layout.
+         The second algorithm is picked in the right half's info box. -->
+    <button id="compare" type="button" aria-pressed="false" title="Split the grid and race two algorithms on the same maze">Compare</button>
+  </div>
+  <div id="stats" aria-live="polite">
+    <span class="stat">Start <output id="s-start" class="point">–</output></span>
+    <span class="stat">End <output id="s-end" class="point">–</output></span>
+    <span class="stat">Walls <output id="s-walls">0</output></span>
+    <!-- The search fields. In compare mode this group is hidden and each half of the grid shows a copy. -->
+    <span id="s-search" class="search-stats">
+      <span class="stat">Status <output data-k="state" class="point">–</output></span>
+      <span class="stat">Checking <output data-k="current" class="point">–</output></span>
+      <span class="stat">Value <output data-k="detail" class="wide">–</output></span>
+      <span class="stat">Visited <output data-k="visited">–</output></span>
+      <span class="stat">Frontier <output data-k="frontier">–</output></span>
+      <span class="stat" data-k="round-wrap" hidden>Round <output data-k="round">–</output></span>
+      <span class="stat">Path <output data-k="path" class="wide">–</output></span>
+      <span class="stat" data-k="time-wrap" hidden>Time <output data-k="time">–</output></span>
+    </span>
+    <span id="note"></span>
+  </div>
+</header>
+<main>
+  <canvas id="grid" tabindex="0" aria-label="Grid paper. Choose Start, End or Wall, then click a square or press Enter to place it; Escape turns the tool off. Drag or use arrow keys to move, plus and minus to zoom, 0 to reset."></canvas>
+  <div class="pane-info" id="pane-0" hidden><strong class="pane-name"></strong></div>
+  <div class="pane-info" id="pane-1" hidden>
+    <span class="pick">
+      <select id="algorithm-b" aria-label="Algorithm for the right half" title="Pick the algorithm to race against">
+        <option value="dijkstra">Dijkstra</option>
+        <option value="astar" selected>A*</option>
+        <option value="bfs">Breadth-first (BFS)</option>
+        <option value="dfs">Depth-first (DFS)</option>
+        <option value="bellmanFord">Bellman-Ford</option>
+      </select>
+    </span>
+  </div>
+  <div class="zoom">
+    <button id="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button id="reset" type="button" title="Reset view">100%</button>
+    <button id="in" type="button" aria-label="Zoom in">+</button>
+  </div>
+</main>
+
+<script src="pathfinder.js"></script>
+</body>
+</html>
